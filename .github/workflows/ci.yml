@@ -1,0 +1,55 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        python-version: ["3.10", "3.11", "3.12"]
+    steps:
+      - uses: actions/checkout@v4
+      - name: Set up Python ${{ matrix.python-version }}
+        uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python-version }}
+          cache: pip
+      - name: Install packages
+        run: pip install -r requirements.txt
+      - name: Run tests
+        run: python -m unittest discover -s tests -v 2>&1 | tee test-report.txt
+      - name: Save test report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: test-report-${{ matrix.python-version }}
+          path: test-report.txt
+          retention-days: 7
+
+  docker:
+    runs-on: ubuntu-latest
+    needs: test
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build image
+        run: docker build -t ci-demo:${{ github.sha }} .
+      - name: Check health endpoint
+        run: |
+          docker run -d --name ci-demo -p 8000:8000 ci-demo:${{ github.sha }}
+          for i in $(seq 1 15); do
+            if curl -fs http://127.0.0.1:8000/health; then
+              echo
+              docker rm -f ci-demo
+              exit 0
+            fi
+            sleep 2
+          done
+          docker logs ci-demo
+          docker rm -f ci-demo
+          exit 1
